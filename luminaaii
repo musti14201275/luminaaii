@@ -1,0 +1,126 @@
+from flask import Flask, render_template, request, jsonify, send_file
+import google.generativeai as genai
+import os
+from io import BytesIO
+from reportlab.pdfgen import canvas
+
+app = Flask(__name__)
+
+# Gemini Ayarları (Vercel'deki Environment Variable'dan okur)
+genai.configure(api_key=os.environ.get("GOOGLE_API_KEY"))
+model = genai.GenerativeModel('gemini-1.5-flash')
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+@app.route('/chat', methods=['POST'])
+def chat():
+    data = request.json
+    user_message = data.get('message')
+    
+    # Sohbet yanıtı üretme
+    try:
+        response = model.generate_content(user_message)
+        # Yanıtı temiz gönderiyoruz, imza eklemiyoruz.
+        return jsonify({'response': response.text})
+    except Exception as e:
+        return jsonify({'response': 'Bir hata oluştu: ' + str(e)})
+
+@app.route('/generate-pdf', methods=['POST'])
+def generate_pdf():
+    content = request.json.get('content')
+    buffer = BytesIO()
+    p = canvas.Canvas(buffer)
+    p.setFont("Helvetica", 12)
+    p.drawString(100, 800, "Lumina AI - Ders Notu")
+    p.drawString(100, 780, "------------------------")
+    # Basit bir metin yerleştirme
+    p.drawString(100, 750, content[:500]) 
+    p.showPage()
+    p.save()
+    buffer.seek(0)
+    return send_file(buffer, as_attachment=False, mimetype='application/pdf')
+
+if __name__ == "__main__":
+    app.run(debug=True)
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lumina AI</title>
+    <style>
+        :root { --accent: #00f2ff; --bg: #0d0d0d; }
+        body { background: var(--bg); color: white; font-family: 'Segoe UI', sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+        #chat-window { flex: 1; overflow-y: auto; padding: 20px; border-bottom: 1px solid #222; }
+        .input-area { padding: 20px; background: #151515; display: flex; gap: 10px; align-items: center; }
+        input[type="text"] { flex: 1; background: #222; border: 1px solid #333; color: white; padding: 12px; border-radius: 8px; outline: none; }
+        .btn { background: #222; border: 1px solid var(--accent); color: var(--accent); padding: 10px; border-radius: 8px; cursor: pointer; transition: 0.3s; }
+        .btn:hover { background: var(--accent); color: black; }
+        #gallery { padding: 10px; background: #111; font-size: 13px; color: #888; }
+    </style>
+</head>
+<body>
+    <div id="chat-window"></div>
+    <div id="gallery">Üretilen Medyalar: <span id="media-links"></span></div>
+    <div class="input-area">
+        <label class="btn">📷<input type="file" capture="camera" accept="image/*" style="display:none;" id="cam"></label>
+        <label class="btn">📎<input type="file" style="display:none;" id="file"></label>
+        <input type="text" id="userInput" placeholder="Lumina'ya sor...">
+        <button class="btn" onclick="send()">Gönder</button>
+    </div>
+
+    <script>
+        async function send() {
+            const input = document.getElementById('userInput');
+            const chat = document.getElementById('chat-window');
+            if(!input.value) return;
+
+            chat.innerHTML += `<div><b>Sen:</b> ${input.value}</div>`;
+            const userMsg = input.value;
+            input.value = '';
+
+            const response = await fetch('/chat', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({message: userMsg})
+            });
+            const data = await response.json();
+            chat.innerHTML += `<div style="margin-top:10px;"><b>Lumina:</b> ${data.response}</div>`;
+
+            // Eğer PDF istenirse
+            if(userMsg.toLowerCase().includes("pdf yap")) {
+                const pdfRes = await fetch('/generate-pdf', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({content: data.response})
+                });
+                const blob = await pdfRes.blob();
+                const url = URL.createObjectURL(blob);
+                window.open(url, '_blank'); // Yeni sekmede PDF'i açar
+                document.getElementById('media-links').innerHTML += `<a href="${url}" target="_blank" style="color:var(--accent); margin-left:10px;">[PDF Görüntüle]</a>`;
+            }
+        }
+    </script>
+</body>
+</html>
+flask
+google-generativeai
+reportlab
+Pillow
+{
+  "version": 2,
+  "builds": [
+    {
+      "src": "main.py",
+      "use": "@vercel/python"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "main.py"
+    }
+  ]
+}
